@@ -240,13 +240,27 @@ fun SettingsTab(showMessage: (String) -> Unit, bottomPadding: Dp = 0.dp, onOpenO
                             },
                         )
                     }
-                    if (Notifications.isLiveUpdateCapableDevice()) {
+                    if (Notifications.isLiveUpdateCapableDevice(context)) {
                         notifItems += {
                             ArrowPreference(
                                 title = "实时动态（Live Updates）权限",
-                                summary = if (Notifications.canPostLiveUpdate(context)) "已允许，低阈值与签到预警将以实时动态展示" else "未开启或未允许，点击前往系统设置开启（未开启时自动发普通横幅通知）",
+                                summary = if (Notifications.canPostLiveUpdate(context)) "已允许：签到进行中与完成摘要将在状态栏/锁屏实时展示" else "未开启或未允许，点击前往系统设置开启（未开启时自动发普通横幅通知）",
                                 insideMargin = PrefInsideMargin,
                                 onClick = { Notifications.openLiveUpdateSettings(context) },
+                            )
+                        }
+                        notifItems += {
+                            ArrowPreference(
+                                title = "发送测试实时动态卡片",
+                                summary = "立即发一张测试卡（保留 3 分钟），查看状态栏胶囊是否出现",
+                                insideMargin = PrefInsideMargin,
+                                onClick = {
+                                    val ok = Notifications.postTestLiveCard(context)
+                                    showMessage(
+                                        if (ok) "测试实时动态卡片已发送，请看状态栏胶囊或锁屏顶部"
+                                        else "未能发送：请确认普通通知权限与上方「实时动态」权限均已开启",
+                                    )
+                                },
                             )
                         }
                     }

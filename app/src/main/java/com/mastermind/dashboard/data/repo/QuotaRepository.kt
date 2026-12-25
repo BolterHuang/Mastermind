@@ -295,17 +295,23 @@ class QuotaRepository(
         return result
     }
 
-    suspend fun autoCheckin(): List<Pair<String, ActionResult>> {
-        val results = mutableListOf<Pair<String, ActionResult>>()
-        for (account in accounts.value.filter { it.enabled }) {
-            val enabled = account.autoCheckin && when (account.kind) {
+    suspend fun autoCheckin(
+        onProgress: ((doneCount: Int, totalCount: Int, currentLabel: String?) -> Unit)? = null,
+    ): List<Pair<String, ActionResult>> {
+        val targets = accounts.value.filter { account ->
+            account.enabled && account.autoCheckin && when (account.kind) {
                 ProviderKind.WORKBUDDY, ProviderKind.TRAE, ProviderKind.RELAY_SUB2API -> true
                 else -> false
             }
-            if (!enabled) continue
+        }
+        val results = mutableListOf<Pair<String, ActionResult>>()
+        onProgress?.invoke(0, targets.size, null)
+        targets.forEachIndexed { index, account ->
+            onProgress?.invoke(index, targets.size, account.title())
             val r = runAction(account.id, QuickActionId.CHECKIN)
             results += account.title() to r
         }
+        onProgress?.invoke(targets.size, targets.size, null)
         return results
     }
 

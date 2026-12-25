@@ -49,9 +49,9 @@ class AutoCheckinWorker(private val context: Context, params: androidx.work.Work
         return try {
             val repo = MastermindApp.repository
             repo.ensureLoaded()
-            val pendingCount = repo.accounts.value.count { it.enabled && it.autoCheckin }
-            Notifications.postCheckinProgress(context, pendingCount)
-            val results = repo.autoCheckin()
+            val results = repo.autoCheckin { done, total, label ->
+                Notifications.postCheckinProgress(context, total, done, label)
+            }
             repo.refreshAll(force = false)
             if (results.isNotEmpty()) {
                 val ui = results.map { (name, r) ->

@@ -67,7 +67,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var notificationsGranted by remember { mutableStateOf(Notifications.canPost(context)) }
     var liveGranted by remember { mutableStateOf(Notifications.canPostLiveUpdate(context)) }
-    var liveCapable by remember { mutableStateOf(Notifications.isLiveUpdateCapableDevice()) }
+    var liveCapable by remember { mutableStateOf(Notifications.isLiveUpdateCapableDevice(context)) }
     var autostartOpened by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -82,7 +82,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationsGranted = Notifications.canPost(context)
                 liveGranted = Notifications.canPostLiveUpdate(context)
-                liveCapable = Notifications.isLiveUpdateCapableDevice()
+                liveCapable = Notifications.isLiveUpdateCapableDevice(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

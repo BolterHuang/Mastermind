@@ -31,6 +31,9 @@ data class CheckinResultUi(
 object Notifications {
     const val CHANNEL_ALERTS = "mastermind_alerts_v3"
     const val CHANNEL_CHECKIN_RESULT = "mastermind_checkin_result_v2"
+
+    /** Live Updates 专用渠道：IMPORTANCE_DEFAULT（高于 MIN，且进度刷新不反复弹横幅响铃） */
+    const val CHANNEL_LIVE = "mastermind_live_updates"
     const val NOTIFY_ID_AUTO_CHECKIN = 4201
 
     /** 实时动态（Live Updates）专用通知 ID：与常驻普通结果通知分开，互不覆盖 */
@@ -49,8 +52,11 @@ object Notifications {
     private const val LEGACY_CHANNEL_GUARD = "mastermin_points_guard"
     private const val LEGACY_NOTIFY_ID_GUARD = 20261225
 
-    private const val CHECKIN_LIVE_TIMEOUT_MS = 15_000L
+    /** 签到结果 Live 卡保留 5 分钟（原先 15 秒用户根本来不及看就被系统撤掉） */
+    private const val CHECKIN_LIVE_TIMEOUT_MS = 5 * 60_000L
     private const val CHECKIN_PROGRESS_MAX_MS = 10 * 60_000L
+    private const val TEST_LIVE_TIMEOUT_MS = 3 * 60_000L
+    private const val NOTIFY_ID_TEST_LIVE = 20261229
 
     /** API 36.1（Android 16 QPR1）起才有 setRequestPromotedOngoing；36.0 初版调用会抛 NoSuchMethodError，须用反射判断 */
     private val isPromotedMethodSupported: Boolean by lazy {
@@ -59,6 +65,16 @@ object Notifications {
             true
         }.getOrDefault(false)
     }
+
+    /** 直接读取运行时 Flags.uiRichOngoing()（与 AOSP hasPromotableCharacteristics() 使用的判断完全一致） */
+    private val uiRichOngoingFlag: Boolean? by lazy {
+        runCatching {
+            Class.forName("android.app.flags.Flags").getMethod("uiRichOngoing").invoke(null) as? Boolean
+        }.getOrNull()
+    }
+
+    /** true = Android 16 QPR1+ 新模型（requestPromotedOngoing + 禁止彩色）；false = 初版旧模型（要求彩色 ongoing 卡片） */
+    private fun useModernLiveModel(): Boolean = uiRichOngoingFlag ?: isPromotedMethodSupported
 
     const val ACTION_PAUSE_AUTO_CHECKIN = "com.mastermind.dashboard.action.PAUSE_AUTO_CHECKIN"
 
@@ -81,6 +97,12 @@ object Notifications {
                 description = "自动签到完成后的结果通知（横幅提醒 + 通知栏留档）"
             },
         )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_LIVE, "实时动态卡片", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "签到进行中的进度卡片（展示在状态栏胶囊与锁屏置顶，进度更新不重复响铃）"
+                setShowBadge(false)
+            },
+        )
         runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_GUARD) }
         runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ALERTS) }
         runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ALERTS_V2) }
@@ -95,19 +117,30 @@ object Notifications {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    fun isLiveUpdateCapableDevice(): Boolean = Build.VERSION.SDK_INT >= 36
+    /**
+     * 系统是否具备 Live Updates 框架能力：
+     * 原生 AOSP Live Updates 正式随 Android 16 QPR1（API 36.1）开放；Android 16 初版（36.0）部分构建连
+     * POST_PROMOTED_NOTIFICATIONS 权限都未定义，若只按 SDK>=36 判断会误报「已允许」但系统永不提升。
+     */
+    fun isLiveUpdateCapableDevice(context: Context? = null): Boolean {
+        if (Build.VERSION.SDK_INT < 36) return false
+        if (isPromotedMethodSupported || uiRichOngoingFlag == true) return true
+        return runCatching {
+            context?.packageManager?.getPermissionInfo("android.permission.POST_PROMOTED_NOTIFICATIONS", 0)
+            context != null
+        }.getOrDefault(false)
+    }
 
     /**
-     * 当前是否可尝试发布 Live Updates：
-     * - API 36.1+ 新模型（requestPromotedOngoing）：需 canPostPromotedNotifications() 为 true；
-     * - API 36.0 初版旧模型（colorized=true 提升）：只要有普通通知权限即尝试发送。
+     * 当前是否已获允许发布 Live Updates（实时动态）。
+     * 必须同时满足：系统支持 Live Updates 框架 + 普通通知权限已授予 + canPostPromotedNotifications() 为 true。
      */
     fun canPostLiveUpdate(context: Context): Boolean {
-        if (!isLiveUpdateCapableDevice()) return false
+        if (!isLiveUpdateCapableDevice(context)) return false
         if (!canPost(context)) return false
-        if (!isPromotedMethodSupported) return true
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
-        return runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
+        return runCatching {
+            NotificationManagerCompat.from(context).canPostPromotedNotifications()
+        }.getOrDefault(false)
     }
 
     fun openLiveUpdateSettings(context: Context) {
@@ -233,23 +266,46 @@ object Notifications {
                 warning = true,
                 actions = actions,
             )
-            postLiveCard(context, NOTIFY_ID_LOW_LIVE, CHANNEL_ALERTS, liveCard, timeoutAfterMs = 30_000L, category = Notification.CATEGORY_STATUS)
+            postLiveCard(context, NOTIFY_ID_LOW_LIVE, liveCard, timeoutAfterMs = 60_000L, category = Notification.CATEGORY_STATUS)
         }
     }
 
     // ---------------- 自动签到：Live Updates 卡片 + 普通结果通知（无常驻健康守护卡） ----------------
 
-    fun postCheckinProgress(context: Context, accountCount: Int) {
+    fun postCheckinProgress(context: Context, totalCount: Int, doneCount: Int = 0, currentAccount: String? = null) {
         if (!canPostLiveUpdate(context)) return
+        val short = if (totalCount > 0) "$doneCount/$totalCount" else "签到中"
+        val detail = when {
+            totalCount <= 0 -> "正在检查可自动签到的账号…"
+            !currentAccount.isNullOrBlank() -> "正在处理第 ${doneCount + 1} / $totalCount 个：$currentAccount"
+            doneCount >= totalCount -> "已完成 $doneCount 个账号，正在汇总签到结果…"
+            else -> "正在准备 $totalCount 个账号的自动签到任务…"
+        }
         val card = LiveCard(
             title = "正在自动签到",
-            subText = if (accountCount > 0) "$accountCount 个账号处理中" else "正在检查签到任务",
-            shortText = "签到中",
-            bigText = if (accountCount > 0) "正在执行 $accountCount 个账号的自动签到，完成后将在此更新结果。" else "正在执行自动签到任务，完成后将在此更新结果。",
+            subText = "已完成 $doneCount / $totalCount 个账号",
+            shortText = short,
+            bigText = "$detail\n完成后此卡片会直接更新为签到结果，不会重复响铃。",
             warning = false,
             actions = listOf(LiveAction("查看积分明细", openAppIntent(context, tab = "stats", accountId = null, requestCode = 9301))),
         )
-        postLiveCard(context, NOTIFY_ID_CHECKIN_LIVE, CHANNEL_CHECKIN_RESULT, card, timeoutAfterMs = CHECKIN_PROGRESS_MAX_MS, category = Notification.CATEGORY_PROGRESS)
+        postLiveCard(context, NOTIFY_ID_CHECKIN_LIVE, card, timeoutAfterMs = CHECKIN_PROGRESS_MAX_MS, category = Notification.CATEGORY_PROGRESS)
+    }
+
+    /** 立即发一张测试 Live Updates 卡片（保留 3 分钟），方便用户当场验证权限与状态栏胶囊展示。 */
+    fun postTestLiveCard(context: Context): Boolean {
+        if (!canPostLiveUpdate(context)) return false
+        val card = LiveCard(
+            title = "实时动态测试卡片",
+            subText = "已获 Live Updates 权限",
+            shortText = "已开启",
+            bigText = "如果你能在状态栏胶囊或锁屏顶部看到这张卡片，说明 Live Updates 已正常工作。\n签到进行中和完成后都会在这里更新。",
+            warning = false,
+            actions = listOf(
+                LiveAction("查看积分明细", openAppIntent(context, tab = "stats", accountId = null, requestCode = 9301)),
+            ),
+        )
+        return postLiveCard(context, NOTIFY_ID_TEST_LIVE, card, timeoutAfterMs = TEST_LIVE_TIMEOUT_MS, category = Notification.CATEGORY_PROGRESS)
     }
 
     fun postCheckinNotifications(context: Context, results: List<CheckinResultUi>, nextTimeText: String) {
@@ -321,10 +377,10 @@ object Notifications {
             runCatching { manager?.notify(NOTIFY_ID_AUTO_CHECKIN, notification) }
         }
 
-        // 2) Live Updates 结果卡片：展示 15 秒后由系统自动收起，不占常驻位
+        // 2) Live Updates 结果卡片：更新同一张签到 Live 卡并保留 5 分钟，锁屏/状态栏胶囊能看到结果摘要
         if (canPostLiveUpdate(context)) {
             val card = LiveCard(title, subText, shortText, bigText, warning = success == 0, actions = actions)
-            postLiveCard(context, NOTIFY_ID_CHECKIN_LIVE, CHANNEL_CHECKIN_RESULT, card, timeoutAfterMs = CHECKIN_LIVE_TIMEOUT_MS, category = Notification.CATEGORY_STATUS)
+            postLiveCard(context, NOTIFY_ID_CHECKIN_LIVE, card, timeoutAfterMs = CHECKIN_LIVE_TIMEOUT_MS, category = Notification.CATEGORY_STATUS)
         }
     }
 
@@ -349,7 +405,6 @@ object Notifications {
     private fun postLiveCard(
         context: Context,
         notificationId: Int,
-        channel: String,
         card: LiveCard,
         timeoutAfterMs: Long?,
         category: String,
@@ -357,19 +412,21 @@ object Notifications {
         if (!canPostLiveUpdate(context)) return false
         ensureChannels(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
-        val notification = runCatching { buildLiveNotification(context, channel, card, timeoutAfterMs, category) }.getOrNull() ?: return false
-        return runCatching { manager.notify(notificationId, notification) }.isSuccess
+        val notification = runCatching { buildLiveNotification(context, card, timeoutAfterMs, category) }.getOrNull() ?: return false
+        val structurallyOk = runCatching { notification.hasPromotableCharacteristics() }.getOrDefault(false)
+        val posted = runCatching { manager.notify(notificationId, notification) }.isSuccess
+        android.util.Log.i("MastermindLive", "postLiveCard id=$notificationId posted=$posted hasPromotableCharacteristics=$structurallyOk")
+        return posted
     }
 
     @RequiresApi(36)
     private fun buildLiveNotification(
         context: Context,
-        channel: String,
         card: LiveCard,
         timeoutAfterMs: Long?,
         category: String,
     ): Notification {
-        val builder = Notification.Builder(context, channel)
+        val builder = Notification.Builder(context, CHANNEL_LIVE)
             .setSmallIcon(if (card.warning) R.drawable.ic_stat_warn else R.drawable.ic_stat_checkin)
             .setSubText(card.subText)
             .setWhen(System.currentTimeMillis())
@@ -382,10 +439,22 @@ object Notifications {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent(context, tab = null, accountId = null, requestCode = 9320))
-            .addExtras(Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
-        if (isPromotedMethodSupported) {
+        if (useModernLiveModel()) {
+            // QPR1+ 新模型（AOSP hasPromotableCharacteristics 的 uiRichOngoing 分支）：colorized 必须为 false
             builder.setColorized(false)
+                .addExtras(Bundle().apply {
+                    putBoolean(NotificationCompat.EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                    putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                })
+            if (isPromotedMethodSupported) {
+                runCatching {
+                    Notification.Builder::class.java
+                        .getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
+                        .invoke(builder, true)
+                }
+            }
         } else {
+            // Android 16 初版旧模型：ongoing + 非 CallStyle 时必须 setColorized(true) 才可被系统提升
             builder.setColorized(true).setColor(0xFF2B96F3.toInt())
         }
         timeoutAfterMs?.let { builder.setTimeoutAfter(it) }
