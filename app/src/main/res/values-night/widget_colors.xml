@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 小组件配色 · 深色 -->
+    <color name="widget_card_bg">#1B2430</color>
+    <color name="widget_card_border">#22FFFFFF</color>
+    <color name="widget_arc">#223B54</color>
+    <color name="widget_brand_wash">#1E3249</color>
+    <color name="widget_accent_start">#4DA8FF</color>
+    <color name="widget_accent_end">#2B96F3</color>
+    <color name="widget_text">#F2F7FC</color>
+    <color name="widget_text_sub">#A3B6C9</color>
+    <color name="widget_text_mute">#91A6BB</color>
+    <color name="widget_track">#2C4A68</color>
+    <color name="widget_chip">#243243</color>
+    <color name="widget_divider">#2D3B4B</color>
+    <color name="widget_brand">#4DA8FF</color>
+    <color name="widget_brand_deep">#2B96F3</color>
+    <color name="widget_unit">#4DA8FF</color>
+    <color name="widget_ok">#22B573</color>
+    <color name="widget_warn_text">#FFC45C</color>
+    <color name="widget_warn_value">#FFC45C</color>
+    <color name="widget_danger_text">#FF8A8A</color>
+    <color name="widget_danger_value">#FF8A8A</color>
+    <color name="widget_bar_start">#2B96F3</color>
+    <color name="widget_bar_end">#4DA8FF</color>
+    <color name="widget_bar_warn_start">#E08206</color>
+    <color name="widget_bar_warn_end">#F59E0B</color>
+    <color name="widget_bar_danger_start">#D93B3B</color>
+    <color name="widget_bar_danger_end">#F05252</color>
+    <color name="widget_pill_warn_bg">#26F59E0B</color>
+    <color name="widget_pill_danger_bg">#24F05252</color>
+</resources>

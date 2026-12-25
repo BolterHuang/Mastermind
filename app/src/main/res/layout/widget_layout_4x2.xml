@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="28.1dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="9.8dp"
+            android:paddingEnd="6.3dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <FrameLayout
+            android:id="@+id/widget_bar_badge_bg"
+            android:layout_width="14.8dp"
+            android:layout_height="14.8dp"
+            android:background="@drawable/widget_badge_star">
+
+            <TextView
+                android:id="@+id/widget_bar_badge"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="6.5sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/widget_bar_badge_icon"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:padding="3.2dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_star_white"
+                android:visibility="gone" />
+        </FrameLayout>
+
+                <TextView
+                    android:id="@+id/widget_bar_name"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4.5dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/widget_text"
+                    android:textSize="7.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/widget_updated"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:fontFamily="monospace"
+                android:textColor="@color/widget_text_mute"
+                android:textSize="7sp" />
+
+            <LinearLayout
+            android:id="@+id/widget_refresh"
+            android:layout_width="wrap_content"
+            android:layout_height="22.5dp"
+            android:background="@drawable/widget_refresh_pill_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="7.5dp"
+            android:paddingEnd="7.5dp">
+
+            <ImageView
+                android:layout_width="10.5dp"
+                android:layout_height="10.5dp"
+                android:contentDescription="立即更新"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_refresh_brand" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:text="更新"
+                android:textColor="@color/widget_brand_deep"
+                android:textSize="7.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        </LinearLayout>
+
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="0.7dp"
+            android:background="@color/widget_divider"
+            android:importantForAccessibility="no" />
+
+        <FrameLayout
+            android:id="@+id/widget_body"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/widget_container"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/widget_empty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:layout_marginStart="20dp"
+                android:layout_marginEnd="20dp"
+                android:gravity="center"
+                android:text="暂无账号\n点击设置账号"
+                android:textColor="@color/widget_text_mute"
+                android:textSize="10sp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

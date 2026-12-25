@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mastermind</string>
+    <string name="widget_label">Mastermind 额度概览</string>
+    <string name="widget_desc">余额、积分与用量总览；添加时可选展示账号，点刷新立即更新</string>
+</resources>

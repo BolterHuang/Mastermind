@@ -1,0 +1,49 @@
+# ==== Gradle / Android 构建产物 ====
+*.iml
+.gradle/
+build/
+/captures
+.externalNativeBuild/
+.cxx/
+.kotlin/
+local.properties
+
+# ==== IDE ====
+.idea/
+.DS_Store
+*.ipr
+*.iws
+
+# ==== 签名与密钥（严禁入库）====
+*.jks
+*.keystore
+keystore.properties
+
+# ==== 发布产物（APK 统一放 dist/，不入库）====
+dist/
+
+# ==== 私密文档 / 计划 / 设计 / 调研（不随仓库公开）====
+PLAN.md
+WIDGET_DESIGN.md
+widget-design-preview.html
+/docs/
+/调研/
+*.miora
+
+# ==== 素材与临时目录 ====
+app图标/
+.docs_tmp/
+.research_tmp/
+.verify/
+
+# ==== AI 工具相关（会话记录 / 工作区数据，一律屏蔽）====
+.workbuddy/
+.ai/
+.claude/
+.cursor/
+.aider*
+.copilot*
+CLAUDE.md
+GEMINI.md
+COPILOT.md
+*.agent.md

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".verify.WidgetVerifyActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:windowDisablePreview="true"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".verify.WebProbeActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:windowDisablePreview="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity
+            android:name=".verify.BackgroundVerifyActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:windowDisablePreview="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    </application>
+</manifest>
