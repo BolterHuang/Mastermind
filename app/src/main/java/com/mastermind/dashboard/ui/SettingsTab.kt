@@ -35,6 +35,8 @@ import com.mastermind.dashboard.BuildConfig
 import com.mastermind.dashboard.MastermindApp
 import com.mastermind.dashboard.data.settings.AppSettings
 import com.mastermind.dashboard.ui.theme.UiRefreshBus
+import com.mastermind.dashboard.update.UpdateManager
+import com.mastermind.dashboard.update.UpdateState
 import com.mastermind.dashboard.work.Notifications
 import com.mastermind.dashboard.work.WorkScheduler
 import kotlinx.coroutines.launch
@@ -353,6 +355,61 @@ fun SettingsTab(showMessage: (String) -> Unit, bottomPadding: Dp = 0.dp, onOpenO
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                         cm?.setPrimaryClip(ClipData.newPlainText("Mastermind 配置备份", json))
                                         showMessage("已复制到剪贴板（不含任何凭据）")
+                                    },
+                                )
+                            },
+                        ),
+                    )
+                }
+
+                item { SmallTitle("应用更新") }
+                item {
+                    val collected by UpdateManager.state.collectAsState()
+                    val s = collected
+                    val title = when (s) {
+                        is UpdateState.Checking -> "正在检查更新…"
+                        is UpdateState.Downloading -> "正在下载 v${s.version} · ${(s.progress * 100).toInt()}%"
+                        is UpdateState.ReadyToInstall -> "新版本 v${s.version} 已下载，点击安装"
+                        is UpdateState.UpToDate -> "已是最新版本"
+                        is UpdateState.Failed -> "检查更新失败，点击重试"
+                        UpdateState.Idle -> "检查更新"
+                    }
+                    val summary = when (s) {
+                        is UpdateState.Checking -> "当前版本 v${BuildConfig.VERSION_NAME} · 正在连接 GitHub Releases"
+                        is UpdateState.Downloading -> {
+                            val got = if (s.totalBytes > 0) {
+                                "%.1f / %.1f MB".format(s.receivedBytes / 1048576.0, s.totalBytes / 1048576.0)
+                            } else {
+                                "%.1f MB".format(s.receivedBytes / 1048576.0)
+                            }
+                            "当前版本 v${BuildConfig.VERSION_NAME} · 正在通过 gh-proxy.com 下载（$got）"
+                        }
+                        is UpdateState.ReadyToInstall ->
+                            "当前版本 v${BuildConfig.VERSION_NAME} → v${s.version} · ${formatApkSize(s.sizeBytes)} · 点击唤起安装"
+                        is UpdateState.UpToDate ->
+                            "当前版本 v${BuildConfig.VERSION_NAME} · GitHub 最新发布 ${s.latestTag}"
+                        is UpdateState.Failed ->
+                            "当前版本 v${BuildConfig.VERSION_NAME} · ${s.message}"
+                        UpdateState.Idle ->
+                            "当前版本 v${BuildConfig.VERSION_NAME} · 启动时自动检测 GitHub 最新版本，发现新版自动下载"
+                    }
+                    GroupCard(
+                        items = listOf(
+                            {
+                                ArrowPreference(
+                                    title = title,
+                                    summary = summary,
+                                    enabled = s !is UpdateState.Checking && s !is UpdateState.Downloading,
+                                    insideMargin = PrefInsideMargin,
+                                    onClick = {
+                                        when (s) {
+                                            is UpdateState.ReadyToInstall -> {
+                                                if (!UpdateManager.install(context, s.apkPath)) {
+                                                    showMessage("请先在系统页面允许 Mastermind 安装未知应用，返回后再点安装")
+                                                }
+                                            }
+                                            else -> UpdateManager.checkNow(context)
+                                        }
                                     },
                                 )
                             },

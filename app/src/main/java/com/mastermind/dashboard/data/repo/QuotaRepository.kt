@@ -23,9 +23,12 @@ import com.mastermind.dashboard.widget.WidgetDataStore
 import com.mastermind.dashboard.widget.WidgetItem
 import com.mastermind.dashboard.widget.WidgetItemState
 import com.mastermind.dashboard.widget.WidgetSnapshot
+import com.mastermind.dashboard.work.NetworkAvailability
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -50,6 +53,9 @@ class QuotaRepository(
     private val appContext = context.applicationContext
     private val mutexes = ConcurrentHashMap<String, Mutex>()
     private val loaded = AtomicBoolean(false)
+
+    /** 每个账号最近一次真正写入 SQLite 的时间：保证"内容未变时最多每 15 分钟落库一次"仍按落库时间计算。 */
+    private val persistAnchors = ConcurrentHashMap<String, Long>()
 
     val accounts = MutableStateFlow<List<QuotaAccount>>(emptyList())
     val snapshots = MutableStateFlow<Map<String, QuotaSnapshot>>(emptyMap())
@@ -166,10 +172,38 @@ class QuotaRepository(
     suspend fun refreshAccount(accountId: String, force: Boolean = false): QuotaSnapshot? =
         refreshAccountInternal(accountId, force, updateWidget = true)
 
+    private suspend fun callAdapterRefresh(
+        account: QuotaAccount,
+        creds: StoredCredentials,
+        timeoutMs: Long,
+    ): RefreshOutcome {
+        return try {
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(timeoutMs) {
+                    ProviderRegistry.adapter(account.kind).refresh(account, creds)
+                }
+            } ?: RefreshOutcome(
+                SnapshotSupport.error(account, SnapshotStatus.NETWORK_ERROR, "刷新超时（${timeoutMs / 1000} 秒）"),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            RefreshOutcome(SnapshotSupport.error(account, SnapshotStatus.NETWORK_ERROR, e.friendlyMessage()))
+        }
+    }
+
+    /** 是否为可重试的瞬时网络/解析失败（DNS 未就绪、连接被拒、TLS 抖动、超时等）。 */
+    private fun isTransientNetworkFailure(snap: QuotaSnapshot): Boolean {
+        if (snap.status != SnapshotStatus.NETWORK_ERROR) return false
+        val msg = snap.staleNote.orEmpty()
+        return TRANSIENT_NETWORK_KEYWORDS.any { msg.contains(it, ignoreCase = true) }
+    }
+
     private suspend fun refreshAccountInternal(
         accountId: String,
         force: Boolean,
         updateWidget: Boolean,
+        background: Boolean = false,
     ): QuotaSnapshot? {
         val mutex = mutexes.getOrPut(accountId) { Mutex() }
         return mutex.withLock {
@@ -199,16 +233,31 @@ class QuotaRepository(
                         accounts.value = accounts.value.map { if (it.id == accountId) account else it }
                     }
                 }
-                val outcome = try {
-                    withContext(Dispatchers.IO) {
-                        withTimeoutOrNull(25_000) {
-                            ProviderRegistry.adapter(account.kind).refresh(account, creds)
-                        }
-                    } ?: RefreshOutcome(
-                        SnapshotSupport.error(account, SnapshotStatus.NETWORK_ERROR, "刷新超时（25 秒）"),
-                    )
-                } catch (e: Exception) {
-                    RefreshOutcome(SnapshotSupport.error(account, SnapshotStatus.NETWORK_ERROR, e.friendlyMessage()))
+                val timeoutMs = if (background) {
+                    REFRESH_TIMEOUT_BACKGROUND_MS
+                } else {
+                    REFRESH_TIMEOUT_FOREGROUND_MS
+                }
+                var outcome = callAdapterRefresh(account, creds, timeoutMs)
+                // 后台刚退出 Doze / 网络切换时 DNS 与连接可能短暂失败：等网络恢复后重试，
+                // 避免一次瞬时抖动就把「无法解析域名 / 无法连接服务器」写进卡片。
+                // 超时类失败（多接口账号在弱网下累计耗时较长）只做有限重试，避免长时间耗电。
+                var attempt = 0
+                while (isTransientNetworkFailure(outcome.snapshot)) {
+                    val msg = outcome.snapshot.staleNote.orEmpty()
+                    val isTimeout = msg.contains("超时")
+                    val retryLimit = when {
+                        isTimeout && background -> 1
+                        isTimeout -> 0
+                        background -> MAX_NETWORK_RETRIES
+                        else -> 1
+                    }
+                    if (attempt >= retryLimit) break
+                    attempt++
+                    // 无论前台/后台都先给系统一点时间把网络真正拉起（刚解锁/切网时常见）
+                    NetworkAvailability.awaitInternet(appContext, if (background) 8_000L else 3_000L)
+                    delay(if (background) 1_200L * attempt else 600L)
+                    outcome = callAdapterRefresh(account, creds, timeoutMs)
                 }
 
                 if (outcome.updatedCredentials != null && outcome.updatedCredentials != creds) {
@@ -227,19 +276,25 @@ class QuotaRepository(
                         availableActions = if (snap.status == SnapshotStatus.AUTH_EXPIRED) emptyList() else existing.availableActions,
                     )
                 }
-                // 省电关键：1 分钟高频刷新时若数值/状态/流水均未变化，不重复写 SQLite、不刷新小组件、不触发 UI 重排；
+                // 省电关键：1 分钟高频刷新时若数值/状态/流水均未变化，不重复写 SQLite、不触发 UI 重排；
                 // 未变化的数据最多每 15 分钟落一次库，保证历史趋势仍有时间锚点且 300 条快照能覆盖数天而非仅 5 小时。
+                // 但内存里的 fetchedAt 每次都要更新为本次真实刷新时间，否则界面/小组件的「更新于」会停在旧时间。
                 val unchanged = existing != null && snap.contentEquals(existing)
+                val anchor = persistAnchors.getOrPut(accountId) { existing?.fetchedAt ?: 0L }
                 val shouldPersist = existing == null || !unchanged ||
-                    (now - existing.fetchedAt) >= UNCHANGED_PERSIST_INTERVAL_MS
+                    (now - anchor) >= UNCHANGED_PERSIST_INTERVAL_MS
                 if (shouldPersist) {
                     withContext(Dispatchers.IO) { db.saveSnapshot(snap) }
-                    snapshots.value = snapshots.value + (accountId to snap)
-                    if (updateWidget) updateWidgets()
+                    persistAnchors[accountId] = now
                 }
+                val currentInMemory = snapshots.value[accountId]
+                if (currentInMemory != snap) {
+                    snapshots.value = snapshots.value + (accountId to snap)
+                }
+                if (shouldPersist && updateWidget) updateWidgets()
                 // 阈值判断不依赖是否落库：每次真实刷新后都检查，避免数值未变但阈值刚改时漏报
                 evaluateAlerts(account, snap, forceNotify = false)
-                if (!shouldPersist) existing else snap
+                snap
             } finally {
                 refreshingIds.value = refreshingIds.value - accountId
             }
@@ -255,6 +310,7 @@ class QuotaRepository(
         force: Boolean = false,
         onlyIds: Set<String>? = null,
         forceWidgetUpdate: Boolean = false,
+        background: Boolean = false,
     ): List<QuotaSnapshot> = supervisorScope {
         ensureLoaded()
         if (accounts.value.isEmpty()) reloadFromDb()
@@ -262,11 +318,15 @@ class QuotaRepository(
         val semaphore = kotlinx.coroutines.sync.Semaphore(MAX_CONCURRENT_REFRESH)
         val results = targets.map { account ->
             async(Dispatchers.IO) {
-                runCatching {
+                try {
                     semaphore.withPermit {
-                        refreshAccountInternal(account.id, force, updateWidget = false)
+                        refreshAccountInternal(account.id, force, updateWidget = false, background = background)
                     }
-                }.getOrNull()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             }
         }.awaitAll().filterNotNull()
         updateWidgets(forceRender = forceWidgetUpdate)
@@ -383,10 +443,7 @@ class QuotaRepository(
                         state = WidgetItemState.STALE,
                     )
                 }
-                // 后台自动刷新内容没变就不重写 SharedPreferences/广播 RemoteViews（省电）；
-                // 用户手动/小组件刷新（forceRender=true）必须更新时间戳与卡片，让用户明确看到已刷新。
-                val stored = WidgetDataStore.read(appContext)
-                if (!forceRender && stored != null && stored.items == widgetItems) return
+                // 时间戳必须随每次真实刷新更新：自动刷新在内容未变时也要让卡片/小组件的「更新于 HH:mm」反映最近一次刷新时间
                 WidgetDataStore.write(
                     appContext,
                     WidgetSnapshot(updatedAt = System.currentTimeMillis(), items = widgetItems),
@@ -498,6 +555,26 @@ class QuotaRepository(
         const val UNCHANGED_PERSIST_INTERVAL_MS = 15 * 60_000L
         const val MAX_CONCURRENT_REFRESH = 3
         const val LOW_RENOTIFY_COOLDOWN_MS = 10 * 60_000L
+        const val MAX_NETWORK_RETRIES = 2
+
+        // 多接口账号（WorkBuddy 需多次请求、中转站需探测多个端点）在后台冷启动/弱网下
+        // 25 秒总超时很容易被单个慢请求吃光，表现为「自动刷新失败：连接超时」。前台与后台分别放宽预算。
+        const val REFRESH_TIMEOUT_FOREGROUND_MS = 60_000L
+        const val REFRESH_TIMEOUT_BACKGROUND_MS = 120_000L
+
+        /** 可重试的瞬时联网失败关键词（来自各 Adapter 的 friendlyMessage 或底层异常信息）。 */
+        val TRANSIENT_NETWORK_KEYWORDS = listOf(
+            "无法解析域名",
+            "无法连接服务器",
+            "连接超时",
+            "刷新超时",
+            "TLS 握手失败",
+            "Unable to resolve host",
+            "Failed to connect",
+            "Connection reset",
+            "timeout",
+        )
+
         fun newAccountId(): String = UUID.randomUUID().toString()
     }
 }

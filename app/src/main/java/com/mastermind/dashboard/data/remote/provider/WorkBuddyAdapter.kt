@@ -29,6 +29,9 @@ import com.mastermind.dashboard.data.remote.jsonObj
 import com.mastermind.dashboard.data.remote.parseJsonObjectOrNull
 import com.mastermind.dashboard.data.remote.parseTimeToMillis
 import com.mastermind.dashboard.data.remote.str
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -52,8 +55,8 @@ class WorkBuddyAdapter : ProviderAdapter {
         if (creds.cookie.isBlank()) {
             return RefreshOutcome(SnapshotSupport.error(account, SnapshotStatus.AUTH_EXPIRED, "缺少 WorkBuddy 登录 Cookie，请点击登录"))
         }
-        val notes = mutableListOf<String>()
-        var partial = false
+        val notes = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val partial = java.util.concurrent.atomic.AtomicBoolean(false)
         var summaryOk = false
 
         val summaryResp = wbPost(creds, "/billing/meter/get-user-resource-summary")
@@ -84,117 +87,140 @@ class WorkBuddyAdapter : ProviderAdapter {
 
         var packs: List<WbPack> = emptyList()
         var resRoot: JsonObject? = null
-        try {
-            val resResp = wbPost(creds, "/billing/meter/get-user-resource")
-            if (resResp.isSuccessful) {
-                val root = resResp.body.parseJsonObjectOrNull()
-                resRoot = root
-                if (root != null) packs = WorkBuddyParser.parseResources(root)
-            } else if (resResp.code == 401) {
-                partial = true
-                notes += "逐笔积分包查询未授权"
-            } else {
-                partial = true
-                notes += "逐笔积分包查询失败（HTTP ${resResp.code}）"
-            }
-        } catch (e: Exception) {
-            partial = true
-            notes += "逐笔积分包网络错误：${e.friendlyMessage()}"
-        }
-
         var checkin: WorkBuddyParser.WbCheckin? = null
-        try {
-            val stResp = wbPost(creds, "/v2/billing/meter/checkin-activity-status")
-            if (stResp.isSuccessful) {
-                checkin = stResp.body.parseJsonObjectOrNull()?.let { WorkBuddyParser.parseCheckinStatus(it) }
-            } else {
-                partial = true
-                notes += "签到状态查询失败（HTTP ${stResp.code}）"
-            }
-        } catch (e: Exception) {
-            partial = true
-            notes += "签到状态网络错误：${e.friendlyMessage()}"
-        }
-
-        // 单次扣费流水与按日消耗（附加信息：失败不将主积分标为 PARTIAL）
         var dailyUsage: List<DailyPoint> = emptyList()
         var ledger: List<LedgerEntry> = emptyList()
-        val extraNotes = mutableListOf<String>()
+        val extraNotes = java.util.Collections.synchronizedList(mutableListOf<String>())
         val dayFmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val startDay = dayFmt.format(java.util.Date(now - 29L * 86_400_000L))
         val endDay = dayFmt.format(java.util.Date(now))
-        val requestBody = buildJsonObject {
-            put("startTime", JsonPrimitive("$startDay 00:00:00"))
-            put("endTime", JsonPrimitive("$endDay 23:59:59"))
-            put("pageNum", JsonPrimitive(1))
-            put("pageSize", JsonPrimitive(50))
-        }.toString()
-        try {
-            val collected = mutableListOf<LedgerEntry>()
-            var failedHttp = false
-            for (page in 1..3) {
-                val pageBody = buildJsonObject {
-                    put("startTime", JsonPrimitive("$startDay 00:00:00"))
-                    put("endTime", JsonPrimitive("$endDay 23:59:59"))
-                    put("pageNum", JsonPrimitive(page))
-                    put("pageSize", JsonPrimitive(50))
-                }.toString()
-                val reqResp = wbPost(creds, "/billing/meter/get-user-request-usage", pageBody)
-                val root = if (reqResp.isSuccessful) reqResp.body.parseJsonObjectOrNull() else null
-                if (root == null) {
-                    failedHttp = true
-                    break
-                }
-                val batch = WorkBuddyParser.parseRequestUsage(root)
-                collected += batch
-                if (batch.size < 50) break
-            }
-            ledger = collected.distinctBy { "${it.title}|${it.amount}|${it.timestampMs}|${it.subtitle}" }
-            if (failedHttp && collected.isEmpty()) {
-                extraNotes += "消耗流水查询失败"
-            }
-        } catch (e: Exception) {
-            extraNotes += "消耗流水网络错误：${e.friendlyMessage()}"
-        }
-        try {
-            val dailyBody = buildJsonObject {
-                put("startTime", JsonPrimitive("$startDay 00:00:00"))
-                put("endTime", JsonPrimitive("$endDay 23:59:59"))
-                put("pageNum", JsonPrimitive(1))
-                put("pageSize", JsonPrimitive(30))
-            }.toString()
-            val dResp = wbPost(creds, "/billing/meter/get-user-daily-usage", dailyBody)
-            if (dResp.isSuccessful) {
-                val root = dResp.body.parseJsonObjectOrNull()
-                if (root != null) dailyUsage = WorkBuddyParser.parseDailyUsage(root)
-            } else {
-                extraNotes += "按日消耗查询失败（HTTP ${dResp.code}）"
-            }
-        } catch (e: Exception) {
-            extraNotes += "按日消耗网络错误：${e.friendlyMessage()}"
-        }
-
-        // 收入流水：WorkBuddy 无单独的收入接口，签到/赠送/套餐/活动奖励均以「积分资源包发放」形式入账，
-        // 从资源包（含已用完与免费包，按 ResourceId 去重）的发放时间和总额度折算为收入流水；与请求退款回补合并。
         val incomeById = linkedMapOf<String, LedgerEntry>()
-        try {
-            WorkBuddyParser.parseResourceGrantsInto(resRoot, now, incomeById)
-            val extraPackBodies = listOf(
-                "/billing/meter/get-user-resource" to "{\"PageNumber\":1,\"PageSize\":100,\"Status\":[0,3]}",
-                "/billing/meter/get-user-resource-free-packages" to "{\"PageNumber\":1,\"PageSize\":100,\"Status\":[0,3]}",
-            )
-            for ((path, body) in extraPackBodies) {
+
+        // 后台/弱网下逐接口串行最多可累积 10+ 次请求，单请求稍慢就会吃掉整次刷新预算；
+        // 汇总拿到后各附加块互不依赖，改为并行拉取（单块失败仍按原有 PARTIAL + 说明处理，不影响主积分）。
+        coroutineScope {
+            val packsJob = launch {
                 try {
-                    val r = wbPost(creds, path, body)
-                    if (r.isSuccessful) {
-                        r.body.parseJsonObjectOrNull()?.let { WorkBuddyParser.parseResourceGrantsInto(it, now, incomeById) }
+                    val resResp = wbPost(creds, "/billing/meter/get-user-resource")
+                    if (resResp.isSuccessful) {
+                        val root = resResp.body.parseJsonObjectOrNull()
+                        resRoot = root
+                        if (root != null) packs = WorkBuddyParser.parseResources(root)
+                    } else if (resResp.code == 401) {
+                        partial.set(true)
+                        notes += "逐笔积分包查询未授权"
+                    } else {
+                        partial.set(true)
+                        notes += "逐笔积分包查询失败（HTTP ${resResp.code}）"
                     }
-                } catch (_: Exception) {
-                    // 单个补充接口失败不影响其他来源
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    partial.set(true)
+                    notes += "逐笔积分包网络错误：${e.friendlyMessage()}"
                 }
             }
-        } catch (e: Exception) {
-            extraNotes += "积分发放收入整理异常：${e.friendlyMessage()}"
+
+            launch {
+                try {
+                    val stResp = wbPost(creds, "/v2/billing/meter/checkin-activity-status")
+                    if (stResp.isSuccessful) {
+                        checkin = stResp.body.parseJsonObjectOrNull()?.let { WorkBuddyParser.parseCheckinStatus(it) }
+                    } else {
+                        partial.set(true)
+                        notes += "签到状态查询失败（HTTP ${stResp.code}）"
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    partial.set(true)
+                    notes += "签到状态网络错误：${e.friendlyMessage()}"
+                }
+            }
+
+            // 单次扣费流水与按日消耗（附加信息：失败不将主积分标为 PARTIAL）
+            launch {
+                try {
+                    val collected = mutableListOf<LedgerEntry>()
+                    var failedHttp = false
+                    for (page in 1..3) {
+                        val pageBody = buildJsonObject {
+                            put("startTime", JsonPrimitive("$startDay 00:00:00"))
+                            put("endTime", JsonPrimitive("$endDay 23:59:59"))
+                            put("pageNum", JsonPrimitive(page))
+                            put("pageSize", JsonPrimitive(50))
+                        }.toString()
+                        val reqResp = wbPost(creds, "/billing/meter/get-user-request-usage", pageBody)
+                        val root = if (reqResp.isSuccessful) reqResp.body.parseJsonObjectOrNull() else null
+                        if (root == null) {
+                            failedHttp = true
+                            break
+                        }
+                        val batch = WorkBuddyParser.parseRequestUsage(root)
+                        collected += batch
+                        if (batch.size < 50) break
+                    }
+                    ledger = collected.distinctBy { "${it.title}|${it.amount}|${it.timestampMs}|${it.subtitle}" }
+                    if (failedHttp && collected.isEmpty()) {
+                        extraNotes += "消耗流水查询失败"
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    extraNotes += "消耗流水网络错误：${e.friendlyMessage()}"
+                }
+            }
+
+            launch {
+                try {
+                    val dailyBody = buildJsonObject {
+                        put("startTime", JsonPrimitive("$startDay 00:00:00"))
+                        put("endTime", JsonPrimitive("$endDay 23:59:59"))
+                        put("pageNum", JsonPrimitive(1))
+                        put("pageSize", JsonPrimitive(30))
+                    }.toString()
+                    val dResp = wbPost(creds, "/billing/meter/get-user-daily-usage", dailyBody)
+                    if (dResp.isSuccessful) {
+                        val root = dResp.body.parseJsonObjectOrNull()
+                        if (root != null) dailyUsage = WorkBuddyParser.parseDailyUsage(root)
+                    } else {
+                        extraNotes += "按日消耗查询失败（HTTP ${dResp.code}）"
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    extraNotes += "按日消耗网络错误：${e.friendlyMessage()}"
+                }
+            }
+
+            // 收入流水：WorkBuddy 无单独的收入接口，签到/赠送/套餐/活动奖励均以「积分资源包发放」形式入账，
+            // 从资源包（含已用完与免费包，按 ResourceId 去重）的发放时间和总额度折算为收入流水；与请求退款回补合并。
+            launch {
+                try {
+                    packsJob.join()
+                    WorkBuddyParser.parseResourceGrantsInto(resRoot, now, incomeById)
+                    val extraPackBodies = listOf(
+                        "/billing/meter/get-user-resource" to "{\"PageNumber\":1,\"PageSize\":100,\"Status\":[0,3]}",
+                        "/billing/meter/get-user-resource-free-packages" to "{\"PageNumber\":1,\"PageSize\":100,\"Status\":[0,3]}",
+                    )
+                    for ((path, body) in extraPackBodies) {
+                        try {
+                            val r = wbPost(creds, path, body)
+                            if (r.isSuccessful) {
+                                r.body.parseJsonObjectOrNull()?.let { WorkBuddyParser.parseResourceGrantsInto(it, now, incomeById) }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // 单个补充接口失败不影响其他来源
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    extraNotes += "积分发放收入整理异常：${e.friendlyMessage()}"
+                }
+            }
         }
         if (incomeById.isNotEmpty()) {
             ledger = (incomeById.values.toList() + ledger)
@@ -210,8 +236,8 @@ class WorkBuddyAdapter : ProviderAdapter {
             summary = summary,
             packs = packs,
             checkin = checkin,
-            status = if (partial || notes.isNotEmpty()) SnapshotStatus.PARTIAL else SnapshotStatus.OK,
-            staleNote = notes.takeIf { it.isNotEmpty() }?.joinToString("；"),
+            status = if (partial.get() || notes.isNotEmpty()) SnapshotStatus.PARTIAL else SnapshotStatus.OK,
+            staleNote = notes.toList().takeIf { it.isNotEmpty() }?.joinToString("；"),
             lastSuccessAt = now,
             now = now,
             daily = dailyUsage,
@@ -219,7 +245,7 @@ class WorkBuddyAdapter : ProviderAdapter {
         )
         val detail = listOfNotNull(
             built.detailNote,
-            extraNotes.takeIf { it.isNotEmpty() }?.joinToString("；")?.let { "流水补充说明：$it" },
+            extraNotes.toList().takeIf { it.isNotEmpty() }?.joinToString("；")?.let { "流水补充说明：$it" },
         ).joinToString(" · ")
         return RefreshOutcome(built.copy(detailNote = detail))
     }

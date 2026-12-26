@@ -32,6 +32,9 @@ import com.mastermind.dashboard.data.remote.jsonObj
 import com.mastermind.dashboard.data.remote.money
 import com.mastermind.dashboard.data.remote.parseJsonObjectOrNull
 import com.mastermind.dashboard.data.remote.str
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -49,7 +52,7 @@ class Sub2ApiRelayAdapter : ProviderAdapter {
         return null
     }
 
-    override suspend fun refresh(account: QuotaAccount, creds: StoredCredentials): RefreshOutcome {
+    override suspend fun refresh(account: QuotaAccount, creds: StoredCredentials): RefreshOutcome = coroutineScope {
         val now = System.currentTimeMillis()
         val base = HttpClient.normalizeBaseUrl(account.config.baseUrl)
         val insecure = account.config.allowInsecureHttp
@@ -64,7 +67,10 @@ class Sub2ApiRelayAdapter : ProviderAdapter {
         var sessionValid = false
         var sessionError: String? = null
 
-        val siteName = runCatching { fetchSiteName(base, insecure) }.getOrNull()
+        // 站点名仅用于展示：与主查询并行且最多等 3 秒，避免站点首页/设置接口卡慢拖垮自动刷新
+        val siteNameDeferred = async {
+            runCatching { withTimeoutOrNull(3_000) { fetchSiteName(base, insecure) } }.getOrNull()
+        }
 
         if (creds.apiKey.isNotBlank()) {
             try {
@@ -121,7 +127,7 @@ class Sub2ApiRelayAdapter : ProviderAdapter {
             val status = if (authFailedKey && workingCreds.accessToken.isBlank() || (!sessionValid && workingCreds.accessToken.isNotBlank() && authFailedKey)) {
                 SnapshotStatus.AUTH_EXPIRED
             } else if (sessionError != null || authFailedKey) SnapshotStatus.AUTH_EXPIRED else SnapshotStatus.NETWORK_ERROR
-            return RefreshOutcome(
+            return@coroutineScope RefreshOutcome(
                 SnapshotSupport.error(account, status, notes.firstOrNull() ?: "Sub2API 查询失败"),
                 updatedCredentials = workingCreds.takeIf { it != creds },
             )
@@ -133,13 +139,13 @@ class Sub2ApiRelayAdapter : ProviderAdapter {
             accountInfo = accountInfo,
             checkin = checkin,
             sessionValid = sessionValid,
-            siteName = siteName,
+            siteName = siteNameDeferred.await(),
             status = if (partial || notes.isNotEmpty()) SnapshotStatus.PARTIAL else SnapshotStatus.OK,
             staleNote = notes.takeIf { it.isNotEmpty() }?.joinToString("；"),
             lastSuccessAt = now,
             now = now,
         )
-        return RefreshOutcome(snap, updatedCredentials = workingCreds.takeIf { it != creds })
+        RefreshOutcome(snap, updatedCredentials = workingCreds.takeIf { it != creds })
     }
 
     override suspend fun runAction(account: QuotaAccount, creds: StoredCredentials, action: QuickActionId): ActionResult {

@@ -123,6 +123,8 @@ fun MainScreen(
                 1 -> StatsTab(showMessage = showMessage, bottomPadding = bottom)
                 else -> SettingsTab(showMessage = showMessage, bottomPadding = bottom, onOpenOnboarding = onOpenOnboarding)
             }
+            // 自动更新：新版 APK 下载完成后在 MainScreen 的 Scaffold 内弹出安装确认
+            UpdateInstallPrompt()
         }
     }
 }

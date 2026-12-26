@@ -30,10 +30,11 @@ object HttpClient {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(16, TimeUnit.SECONDS)
+        // 弱网/后台刚退出 Doze 首次 DNS+TLS 建连较慢，单请求超时适度放宽；整账号总预算在 QuotaRepository 控制
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         // 安全红线：禁用自动重定向，手动只跟随同源重定向，防止凭据被 302 带到第三方
         .followRedirects(false)
         .followSslRedirects(false)

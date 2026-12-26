@@ -23,6 +23,9 @@ import com.mastermind.dashboard.data.remote.jsonObj
 import com.mastermind.dashboard.data.remote.money
 import com.mastermind.dashboard.data.remote.parseJsonObjectOrNull
 import com.mastermind.dashboard.data.remote.str
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.math.BigDecimal
@@ -41,22 +44,27 @@ class NewApiRelayAdapter : ProviderAdapter {
         return null
     }
 
-    override suspend fun refresh(account: QuotaAccount, creds: StoredCredentials): RefreshOutcome {
+    override suspend fun refresh(account: QuotaAccount, creds: StoredCredentials): RefreshOutcome = coroutineScope {
         val now = System.currentTimeMillis()
         val base = HttpClient.normalizeBaseUrl(account.config.baseUrl)
         val insecure = account.config.allowInsecureHttp
         if (base.isBlank()) {
-            return RefreshOutcome(SnapshotSupport.error(account, SnapshotStatus.AUTH_EXPIRED, "缺少站点地址"))
+            return@coroutineScope RefreshOutcome(SnapshotSupport.error(account, SnapshotStatus.AUTH_EXPIRED, "缺少站点地址"))
         }
-        var siteName: String? = null
-        try {
-            val statusResp = HttpClient.get("$base/api/status", allowInsecureHttp = insecure)
-            if (statusResp.isSuccessful) {
-                val root = statusResp.body.parseJsonObjectOrNull()
-                val data = root?.field("data")
-                siteName = data?.str("system_name") ?: data?.str("site_name") ?: root?.str("system_name")
-            }
-        } catch (_: Exception) {
+        // 站点名只是展示信息：最多等 3 秒且与主查询并行，避免 /api/status 卡死拖垮整次余额刷新
+        val siteNameDeferred = async {
+            runCatching {
+                withTimeoutOrNull(3_000) {
+                    val statusResp = HttpClient.get("$base/api/status", allowInsecureHttp = insecure)
+                    if (statusResp.isSuccessful) {
+                        val root = statusResp.body.parseJsonObjectOrNull()
+                        val data = root?.field("data")
+                        data?.str("system_name") ?: data?.str("site_name") ?: root?.str("system_name")
+                    } else {
+                        null
+                    }
+                }
+            }.getOrNull()
         }
 
         val hasSystem = creds.accessToken.isNotBlank() && account.config.userId.isNotBlank()
@@ -80,10 +88,11 @@ class NewApiRelayAdapter : ProviderAdapter {
                     val data = root?.field("data")?.jsonObj()
                     val success = root?.field("success")?.asBooleanOrNull()
                     if (data != null && success != false) {
+                        val siteName = siteNameDeferred.await()
                         val snap = NewApiParser.buildAccountSnapshot(
                             account, data, siteName, now, lastSuccessAt = now,
                         )
-                        if (snap != null) return RefreshOutcome(snap)
+                        if (snap != null) return@coroutineScope RefreshOutcome(snap)
                         lastError = "无法解析账户 quota 字段"
                     } else {
                         lastError = extractErrorMessage(resp.body) ?: "接口返回异常"
@@ -112,8 +121,9 @@ class NewApiRelayAdapter : ProviderAdapter {
                     val data = root?.field("data")?.jsonObj()
                     val success = root?.field("success")?.asBooleanOrNull()
                     if (data != null && success != false) {
+                        val siteName = siteNameDeferred.await()
                         val snap = NewApiParser.buildTokenSnapshot(account, data, siteName, now)
-                        if (snap != null) return RefreshOutcome(snap)
+                        if (snap != null) return@coroutineScope RefreshOutcome(snap)
                         lastError = "无法解析令牌 quota 字段"
                     }
                     authFailed = resp.body.contains("token", true) || resp.body.contains("无权")
@@ -132,7 +142,7 @@ class NewApiRelayAdapter : ProviderAdapter {
         }
 
         val finalStatus = if (authFailed) SnapshotStatus.AUTH_EXPIRED else SnapshotStatus.NETWORK_ERROR
-        return RefreshOutcome(SnapshotSupport.error(account, finalStatus, staleNote ?: "查询失败：${lastError ?: "未知错误"}"))
+        RefreshOutcome(SnapshotSupport.error(account, finalStatus, staleNote ?: "查询失败：${lastError ?: "未知错误"}"))
     }
 
     private suspend fun tryKeyUsage(base: String, key: String, insecure: Boolean): com.mastermind.dashboard.data.remote.HttpReply {

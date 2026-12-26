@@ -40,7 +40,9 @@ import com.mastermind.dashboard.data.model.DailyPoint
 import com.mastermind.dashboard.data.model.filterLedgerByRange
 import com.mastermind.dashboard.data.model.LedgerEntry
 import com.mastermind.dashboard.data.model.ProviderKind
+import com.mastermind.dashboard.data.model.QuotaAccount
 import com.mastermind.dashboard.data.model.QuotaSnapshot
+import com.mastermind.dashboard.data.model.UsageCollector
 import com.mastermind.dashboard.data.remote.formatCount
 import com.mastermind.dashboard.data.remote.formatTokens
 import com.mastermind.dashboard.ui.theme.AppColors
@@ -67,13 +69,23 @@ fun StatsTab(showMessage: (String) -> Unit, bottomPadding: Dp = 0.dp) {
     val repo = MastermindApp.repository
     val accounts by repo.accounts.collectAsState()
     val snapshots by repo.snapshots.collectAsState()
-    var selectedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    val collectionKey = "__collection_all__"
+    var selectedAccountId by rememberSaveable { mutableStateOf<String?>(collectionKey) }
+    val showCollection = selectedAccountId == collectionKey
 
-    val effectiveAccount = accounts.firstOrNull { it.id == selectedAccountId }
-        ?: accounts.firstOrNull { it.enabled }
-        ?: accounts.firstOrNull()
-    val labels = accounts.map { it.label.ifBlank { it.kind.displayName } + " · " + it.kind.shortLabel }
-    val selectedIndex = accounts.indexOfFirst { it.id == effectiveAccount?.id }.coerceAtLeast(0)
+    val effectiveAccount = if (showCollection) {
+        null
+    } else {
+        accounts.firstOrNull { it.id == selectedAccountId }
+            ?: accounts.firstOrNull { it.enabled }
+            ?: accounts.firstOrNull()
+    }
+    val labels = listOf("合集 · 全部账号") + accounts.map { it.label.ifBlank { it.kind.displayName } + " · " + it.kind.shortLabel }
+    val selectedIndex = if (showCollection) {
+        0
+    } else {
+        1 + accounts.indexOfFirst { it.id == effectiveAccount?.id }.coerceAtLeast(0)
+    }
     val snapshot = effectiveAccount?.let { snapshots[it.id] }
 
     var history by remember { mutableStateOf<List<QuotaSnapshot>>(emptyList()) }
@@ -112,13 +124,21 @@ fun StatsTab(showMessage: (String) -> Unit, bottomPadding: Dp = 0.dp) {
                     OverlayDropdownPreference(
                         items = labels,
                         selectedIndex = selectedIndex,
-                        title = "选择账号",
-                        summary = "按账号查看用量明细与历史快照",
+                        title = "选择账号 / 合集",
+                        summary = "可切换「合集」查看全部账号汇总，或选单个账号看明细",
                         onSelectedIndexChange = { idx ->
-                            accounts.getOrNull(idx)?.let { selectedAccountId = it.id }
+                            if (idx == 0) {
+                                selectedAccountId = collectionKey
+                            } else {
+                                accounts.getOrNull(idx - 1)?.let { selectedAccountId = it.id }
+                            }
                         },
                     )
                 }
+            }
+            if (showCollection) {
+                item { UsageCollectionSection(accounts, snapshots) }
+                return@LazyColumn
             }
             if (snapshot == null) {
                 item {
@@ -159,6 +179,123 @@ fun StatsTab(showMessage: (String) -> Unit, bottomPadding: Dp = 0.dp) {
         }
     }
 }
+
+@Composable
+private fun UsageCollectionSection(accounts: List<QuotaAccount>, snapshots: Map<String, QuotaSnapshot>) {
+    val collection = remember(accounts, snapshots) { UsageCollector.collect(accounts, snapshots) }
+    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("合集", style = MiuixTheme.textStyles.subtitle, color = MiuixTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                Text("全部账号 · 近 30 天", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("最近一次使用", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                val recent = collection.recent
+                if (recent == null) {
+                    Text("暂无使用记录（刷新账号并产生消耗后会显示在这里）", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                } else {
+                    Text(
+                        "${recent.title} · ${recent.lastUsedLabel.orEmpty()}",
+                        style = MiuixTheme.textStyles.body1,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    val detail = listOfNotNull(recent.lastUsedDetail, recent.lastUsedAmount)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    if (detail.isNotBlank()) {
+                        Text(detail, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
+
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("各账号近期消耗", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                if (collection.accountSpends.isEmpty()) {
+                    Text("暂无可统计的消耗数据", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                } else {
+                    collection.accountSpends.forEach { item ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                item.title,
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (item.hasSpend) formatSpendInline(item.money, item.credits) else "暂无消耗",
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = if (item.hasSpend) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("合计消耗", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                Text(
+                    "${formatMoneyTotals(collection.totalMoney)} · ${formatCount(collection.totalCredits, 2)} 积分",
+                    style = MiuixTheme.textStyles.body2,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+
+            Row(verticalAlignment = Alignment.Top) {
+                Text("最爱用模型", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                val fav = collection.favoriteModel
+                if (fav == null) {
+                    Text("暂无模型数据", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                } else {
+                    Column(modifier = Modifier.weight(1.5f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            fav.name,
+                            style = MiuixTheme.textStyles.body2,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.End,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val usage = buildList {
+                            if (fav.calls > 0L) add("调用 ${fav.calls} 次")
+                            if (fav.tokens > 0L) add("${formatCount(BigDecimal(fav.tokens), 0)} Tokens")
+                            if (isEmpty()) add("近期在用")
+                            add("来自 ${fav.accountTitles.joinToString("、")}")
+                        }.joinToString(" · ")
+                        Text(usage, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.End)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatSpendInline(money: Map<String, BigDecimal>, credits: BigDecimal): String {
+    val parts = mutableListOf<String>()
+    money.forEach { (unit, value) ->
+        if (value > BigDecimal.ZERO) parts += "$unit${formatMoneyValue(value)}"
+    }
+    if (credits > BigDecimal.ZERO) parts += "${formatCount(credits, 2)} 积分"
+    return parts.joinToString(" · ").ifBlank { "暂无消耗" }
+}
+
+private fun formatMoneyTotals(money: Map<String, BigDecimal>): String =
+    if (money.isEmpty()) "¥0.00"
+    else money.entries.joinToString(" + ") { (unit, value) -> "$unit${formatMoneyValue(value)}" }
+
+private fun formatMoneyValue(value: BigDecimal): String =
+    value.setScale(2, RoundingMode.HALF_UP).toPlainString()
 
 @Composable
 private fun StatsSummaryCard(snapshot: QuotaSnapshot) {

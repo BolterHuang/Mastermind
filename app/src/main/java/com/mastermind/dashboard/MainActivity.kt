@@ -32,6 +32,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 仅当用户打开 App（页面回到前台）时检测 GitHub 最新版本；后台 / 杀进程后不检测
+        com.mastermind.dashboard.update.UpdateManager.checkAutomatically(applicationContext)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
