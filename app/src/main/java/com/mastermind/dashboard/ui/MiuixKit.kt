@@ -45,6 +45,7 @@ fun BrandBadge(kind: ProviderKind, size: Dp = 28.dp) {
         ProviderKind.WORKBUDDY -> Color(0xFF3B6EF6) to "W"
         ProviderKind.TRAE -> Color(0xFF141A26) to "T"
         ProviderKind.QODER -> Color(0xFF15C39A) to "Q"
+        ProviderKind.KIMI -> Color(0xFF2D5BFF) to "K"
         ProviderKind.RELAY_NEWAPI -> Color(0xFF8B5CF6) to "N"
         ProviderKind.RELAY_SUB2API -> Color(0xFF8B5CF6) to "S"
         else -> Color(0xFF8B5CF6) to "R"

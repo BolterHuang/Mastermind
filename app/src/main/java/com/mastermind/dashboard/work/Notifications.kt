@@ -35,6 +35,7 @@ object Notifications {
     /** Live Updates 专用渠道：IMPORTANCE_DEFAULT（高于 MIN，且进度刷新不反复弹横幅响铃） */
     const val CHANNEL_LIVE = "mastermind_live_updates"
     const val NOTIFY_ID_AUTO_CHECKIN = 4201
+    const val NOTIFY_ID_MANUAL_CHECKIN = 4202
 
     /** 实时动态（Live Updates）专用通知 ID：与常驻普通结果通知分开，互不覆盖 */
     private const val NOTIFY_ID_CHECKIN_LIVE = 20261226

@@ -58,6 +58,7 @@ import com.mastermind.dashboard.data.remote.parseJsonObjectOrNull
 import com.mastermind.dashboard.data.remote.str
 import com.mastermind.dashboard.data.remote.provider.DeepSeekAdapter
 import com.mastermind.dashboard.data.remote.provider.QoderAdapter
+import com.mastermind.dashboard.data.remote.provider.KimiAdapter
 import com.mastermind.dashboard.data.remote.provider.TraeAdapter
 import com.mastermind.dashboard.data.remote.provider.TraeAuthManager
 import com.mastermind.dashboard.data.remote.provider.TraeLoopbackServer
@@ -143,6 +144,7 @@ fun AuthWebViewScreen(
             // WorkBuddy 直达登录入口，跳过官网首页与 /app 的重型脚本初始化（否则白屏空等 20 秒）
             ProviderKind.WORKBUDDY -> "https://www.workbuddy.cn/login/?platform=agents&state=0&redirect_uri=https%3A%2F%2Fwww.workbuddy.cn%2Fapp"
             ProviderKind.DEEPSEEK -> "https://platform.deepseek.com/sign_in"
+            ProviderKind.KIMI -> KimiAdapter.loginUrl(account?.region ?: Region.CN)
             ProviderKind.RELAY_SUB2API -> {
                 val base = HttpClient.normalizeBaseUrl(account?.config?.baseUrl ?: "")
                 if (base.isBlank()) "" else "$base/dashboard"
@@ -185,8 +187,8 @@ fun AuthWebViewScreen(
         openExternal(url)
     }
 
-    /** 只清理本机 WebView 的 Cookie 与存储，绝不调用服务端退出/吊销接口，因此不会作废已保存的其他 DeepSeek 账号令牌。 */
-    fun clearDeepSeekLocalSession(target: WebView? = webView) {
+    /** 只清理本机 WebView 的 Cookie 与存储，绝不调用服务端退出/吊销接口，因此不会作废已保存的其他账号令牌（DeepSeek / Kimi 共用）。 */
+    fun clearLocalWebSession(target: WebView? = webView) {
         runCatching { target?.stopLoading() }
         runCatching {
             val cm = CookieManager.getInstance()
@@ -350,6 +352,21 @@ fun AuthWebViewScreen(
                 val pat = input.trim().trim('"').removePrefix("Bearer ").trim()
                 saveAndBack(base.copy(pat = pat), "已保存粘贴的 Qoder PAT，返回编辑页后可测试连接")
             }
+            ProviderKind.KIMI -> {
+                var token = input.trim()
+                var refresh = base.refreshToken
+                if (token.startsWith("{")) {
+                    val obj = token.parseJsonObjectOrNull()
+                    token = obj?.str("t") ?: obj?.str("token") ?: obj?.str("access_token") ?: token
+                    refresh = obj?.str("r") ?: obj?.str("rtoken") ?: obj?.str("refresh_token") ?: refresh
+                }
+                token = token.trim().trim('"').removePrefix("Bearer ").trim()
+                if (token.isBlank()) {
+                    error = "粘贴的 token 为空，请重新粘贴"
+                    return
+                }
+                saveAndBack(base.copy(accessToken = token, refreshToken = refresh, userAgent = cleanUa), "已保存粘贴的 Kimi 用量令牌")
+            }
             ProviderKind.RELAY_SUB2API -> {
                 saveAndBack(base.copy(accessToken = input.removePrefix("Bearer ").trim()), "已保存粘贴的站点访问令牌")
             }
@@ -381,7 +398,7 @@ fun AuthWebViewScreen(
                 status = "请在页面完成登录授权，回调会自动识别；若已复制回调链接可直接粘贴"
                 if (useBrowserMode) openAuthInSystemBrowser()
             }
-            ProviderKind.WORKBUDDY, ProviderKind.DEEPSEEK, ProviderKind.RELAY_SUB2API -> {
+            ProviderKind.WORKBUDDY, ProviderKind.DEEPSEEK, ProviderKind.RELAY_SUB2API, ProviderKind.KIMI -> {
                 busy = true
                 scope.launch {
                     try {
@@ -428,8 +445,31 @@ fun AuthWebViewScreen(
                                         userAgent = ua,
                                     )
                                     // 提取完成后立即清掉本机登录会话，避免 WebView 后台脚本或后续切号触发服务端退出而吊销此 token
-                                    clearDeepSeekLocalSession()
+                                    clearLocalWebSession()
                                     saveAndBack(finalCreds, "已获取 DeepSeek 网页用量令牌（已与其他账号会话隔离）")
+                                }
+                            }
+                            ProviderKind.KIMI -> {
+                                val js = "(function(){function g(k){try{var v=localStorage.getItem(k)||'';try{if(v.charAt(0)==='\\\"'){v=JSON.parse(v)}}catch(e){}return v}catch(e){return ''}}" +
+                                    "return JSON.stringify({t:g('token'),r:g('rtoken')})})()"
+                                val raw = evalJs(js)
+                                val inner = decodeJsString(raw)
+                                val obj = inner.parseJsonObjectOrNull()
+                                val token = obj?.str("t")?.trim().orEmpty().trim('"')
+                                val refresh = obj?.str("r")?.trim().orEmpty().trim('"')
+                                if (token.isBlank()) {
+                                    error = "未找到登录令牌（token）：请确认已在 Kimi 开放平台登录成功，并等页面跳转回控制台后再点「完成登录」（也可手动粘贴）"
+                                } else {
+                                    val ua = withContext(Dispatchers.Main) { webView?.settings?.userAgentString ?: cleanUa }
+                                    val base = AuthFlow.draftCredentials
+                                    val finalCreds = base.copy(
+                                        accessToken = token,
+                                        refreshToken = refresh.ifBlank { base.refreshToken },
+                                        userAgent = ua,
+                                    )
+                                    // 与 DeepSeek 相同：提取后清掉本机 WebView 会话，避免后台续期或切号干扰已保存凭据
+                                    clearLocalWebSession()
+                                    saveAndBack(finalCreds, "已获取 Kimi 开放平台用量令牌（含自动续期凭据）")
                                 }
                             }
                             ProviderKind.RELAY_SUB2API -> {
@@ -509,8 +549,8 @@ fun AuthWebViewScreen(
         onDispose {
             loopbackHolder[0]?.stop()
             loopbackHolder[0] = null
-            if (kind == ProviderKind.DEEPSEEK) {
-                clearDeepSeekLocalSession()
+            if (kind == ProviderKind.DEEPSEEK || kind == ProviderKind.KIMI) {
+                clearLocalWebSession()
             }
             runCatching { webView?.destroy() }
             webView = null
@@ -675,6 +715,7 @@ fun AuthWebViewScreen(
                                     kind == ProviderKind.TRAE -> "页面已加载，完成登录授权后会自动处理回调"
                                     kind == ProviderKind.WORKBUDDY -> "登录页已加载（推荐「手机号」登录）；完成后点「完成登录」"
                                     kind == ProviderKind.DEEPSEEK -> "DeepSeek 登录页已加载，登录后点「完成登录」"
+                                    kind == ProviderKind.KIMI -> "Kimi 登录页已加载，登录并进入控制台后点「完成登录」"
                                     else -> "页面已加载，登录后点击下方按钮"
                                 }
                             }
@@ -731,9 +772,9 @@ fun AuthWebViewScreen(
                             kind == ProviderKind.TRAE -> currentStartUrl()
                             else -> startUrl
                         }
-                            if (kind == ProviderKind.DEEPSEEK) {
+                            if (kind == ProviderKind.DEEPSEEK || kind == ProviderKind.KIMI) {
                                 // 先清空上次登录残留的 Cookie/localStorage 再加载登录页，避免自动沿用上一账号会话或误拿旧 token
-                                clearDeepSeekLocalSession(this)
+                                clearLocalWebSession(this)
                             }
                             lastGoodUrl = initial
                             loadUrl(initial)
@@ -793,6 +834,7 @@ fun AuthWebViewScreen(
                     ProviderKind.QODER -> "登录生成 PAT 后复制：点「手动粘贴」粘贴；已复制好可直接点「保存 PAT」读剪贴板。"
                     ProviderKind.WORKBUDDY -> "推荐点页面「手机号」验证码登录。首次加载请稍候，登录成功后点「完成登录」。"
                     ProviderKind.DEEPSEEK -> "手机号验证码或密码登录后，点「完成登录」自动提取用量令牌。"
+                    ProviderKind.KIMI -> "手机号验证码登录后，等页面跳回控制台再点「完成登录」自动读取令牌。"
                     else -> "登录完成后点「完成登录」，App 自动读取登录态并加密保存。"
                 }
                 Text(hint, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onBackgroundVariant, maxLines = 2)
@@ -831,6 +873,7 @@ fun AuthWebViewScreen(
                     label = when (kind) {
                         ProviderKind.WORKBUDDY -> "粘贴 WorkBuddy Cookie"
                         ProviderKind.DEEPSEEK -> "粘贴 userToken（支持直接粘贴 JSON）"
+                        ProviderKind.KIMI -> "粘贴开放平台 token（或含 token/rtoken 的 JSON）"
                         ProviderKind.QODER -> "粘贴 Qoder PAT"
                         ProviderKind.TRAE -> "粘贴回调链接（http://127.0.0.1:…/authorize?…）或 userJwt JSON"
                         ProviderKind.RELAY_SUB2API -> "粘贴站点 auth_token"

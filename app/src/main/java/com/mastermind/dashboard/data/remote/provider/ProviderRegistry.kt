@@ -10,6 +10,7 @@ object ProviderRegistry {
         WorkBuddyAdapter(),
         TraeAdapter(),
         QoderAdapter(),
+        KimiAdapter(),
         NewApiRelayAdapter(),
         Sub2ApiRelayAdapter(),
         CustomRelayAdapter(),
@@ -29,6 +30,7 @@ object ProviderRegistry {
         ProviderKind.WORKBUDDY -> AccountConfig(webUrl = "https://www.workbuddy.cn/")
         ProviderKind.QODER -> AccountConfig(webUrl = "https://qoder.cn/account/integrations")
         ProviderKind.TRAE -> AccountConfig(webUrl = "https://www.trae.cn/", clientVersion = TraeAdapter.DEFAULT_VERSION)
+        ProviderKind.KIMI -> AccountConfig(webUrl = KimiAdapter.openPlatformWebUrl(com.mastermind.dashboard.data.model.Region.CN))
     }
 
     fun defaultLabel(kind: ProviderKind): String = when (kind) {
@@ -37,6 +39,7 @@ object ProviderRegistry {
         ProviderKind.WORKBUDDY -> "WorkBuddy"
         ProviderKind.TRAE -> "Trae"
         ProviderKind.QODER -> "Qoder"
+        ProviderKind.KIMI -> "Kimi"
         ProviderKind.RELAY_NEWAPI -> "New API 中转站"
         ProviderKind.RELAY_SUB2API -> "Sub2API 中转站"
         ProviderKind.RELAY_CUSTOM -> "自定义中转站"
@@ -45,7 +48,7 @@ object ProviderRegistry {
     /** 支持在 App 内通过 WebView 获取/更新凭据的平台 */
     fun supportsWebAuth(kind: ProviderKind): Boolean = when (kind) {
         ProviderKind.DEEPSEEK, ProviderKind.WORKBUDDY, ProviderKind.TRAE, ProviderKind.QODER,
-        ProviderKind.RELAY_SUB2API -> true
+        ProviderKind.RELAY_SUB2API, ProviderKind.KIMI -> true
         else -> false
     }
 }

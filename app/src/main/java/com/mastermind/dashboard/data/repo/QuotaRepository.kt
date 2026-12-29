@@ -60,6 +60,14 @@ class QuotaRepository(
     val accounts = MutableStateFlow<List<QuotaAccount>>(emptyList())
     val snapshots = MutableStateFlow<Map<String, QuotaSnapshot>>(emptyMap())
     val refreshingIds = MutableStateFlow<Set<String>>(emptySet())
+    val manualCheckinRunning = MutableStateFlow(false)
+    val manualCheckinResult = MutableStateFlow<String?>(null)
+    private val manualCheckinLock = Any()
+    private val manualCheckinScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    fun consumeManualCheckinResult() {
+        manualCheckinResult.value = null
+    }
 
     fun ensureLoaded() {
         if (loaded.compareAndSet(false, true)) {
@@ -373,6 +381,64 @@ class QuotaRepository(
         }
         onProgress?.invoke(targets.size, targets.size, null)
         return results
+    }
+
+    /**
+     * 桌面「签到」快捷方式触发的一键签到：对全部已具备签到凭据的启用账号（WorkBuddy Cookie、Trae Token、
+     * Sub2API 网页会话）依次执行签到，不受页面切换/旋转影响，完成后更新卡片、发结果通知并给出 Snackbar 文案。
+     */
+    fun triggerManualCheckin() {
+        synchronized(manualCheckinLock) {
+            if (manualCheckinRunning.value) return
+            manualCheckinRunning.value = true
+        }
+        manualCheckinScope.launch {
+            try {
+                ensureLoaded()
+                val targets = manualCheckinTargets()
+                val results = targets.map { a -> a.title() to runAction(a.id, QuickActionId.CHECKIN) }
+                val summary = formatManualCheckinSummary(results)
+                manualCheckinResult.value = summary
+                if (results.isNotEmpty()) {
+                    val detail = results.joinToString("\n") { (name, r) ->
+                        "${if (r.success) "✓" else "✗"} $name：${r.message}"
+                    }
+                    com.mastermind.dashboard.work.Notifications.notify(
+                        appContext,
+                        com.mastermind.dashboard.work.Notifications.NOTIFY_ID_MANUAL_CHECKIN,
+                        "快捷签到结果",
+                        detail,
+                        com.mastermind.dashboard.work.Notifications.CHANNEL_CHECKIN_RESULT,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                manualCheckinResult.value = "快捷签到异常：${e.friendlyMessage()}"
+            } finally {
+                manualCheckinRunning.value = false
+            }
+        }
+    }
+
+    private fun manualCheckinTargets(): List<QuotaAccount> = accounts.value.filter { a ->
+        if (!a.enabled) return@filter false
+        when (a.kind) {
+            ProviderKind.WORKBUDDY -> credStore.get(a.id).cookie.isNotBlank()
+            ProviderKind.TRAE -> credStore.get(a.id).accessToken.isNotBlank() || credStore.get(a.id).refreshToken.isNotBlank()
+            ProviderKind.RELAY_SUB2API -> credStore.get(a.id).accessToken.isNotBlank()
+            else -> false
+        }
+    }
+
+    private fun formatManualCheckinSummary(results: List<Pair<String, ActionResult>>): String {
+        if (results.isEmpty()) return "没有可签到的账号（请先添加并授权 WorkBuddy、Trae 或登录 Sub2API 网页会话）"
+        val ok = results.count { it.second.success }
+        val total = results.size
+        if (ok == total) return "签到完成：$ok/$total 个账号已签到"
+        val firstFail = results.firstOrNull { !it.second.success }
+        val tail = firstFail?.let { "；${it.first}：${it.second.message.take(40)}" }.orEmpty()
+        return "签到结果：成功 $ok / 共 $total$tail"
     }
 
     /** 一键开启/关闭所有账号的自动签到（供通知「暂停自动签到」操作使用）。 */

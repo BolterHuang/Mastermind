@@ -15,6 +15,7 @@ enum class ProviderKind(
     WORKBUDDY("WorkBuddy", "WB", "网页登录 Cookie（在 App 内登录后自动抓取）"),
     TRAE("Trae（个人版）", "Trae", "网页 OAuth 登录授权（自动换 Token，绑定设备号）"),
     QODER("Qoder", "Qoder", "官方 Personal Access Token（PAT）"),
+    KIMI("Kimi", "Kimi", "API Key 查余额 / 网页登录查按日与模型明细 / Kimi Code Key 查套餐"),
     RELAY_NEWAPI("中转站 · New API / One API", "NewAPI", "系统访问令牌 + 用户 ID，或 sk- 令牌"),
     RELAY_SUB2API("中转站 · Sub2API", "Sub2", "API Key（sk-…）；可选网页登录以查看账户余额与签到"),
     RELAY_CUSTOM("中转站 · 自定义", "自定义", "自定义 URL、请求头与 JSON 字段路径"),
@@ -56,6 +57,8 @@ data class AccountConfig(
     /** Trae 固定数字设备号（12~20 位纯数字） */
     val deviceId: String = "",
     val machineId: String = "",
+    /** Kimi 开放平台组织 ID（可选；留空自动取网页登录态下第一个组织） */
+    val organizationId: String = "",
     val allowInsecureHttp: Boolean = false,
     /** 持久化在 config_json 中的自动签到标记（与 QuotaAccount.autoCheckin 同步） */
     val autoCheckin: Boolean = false,

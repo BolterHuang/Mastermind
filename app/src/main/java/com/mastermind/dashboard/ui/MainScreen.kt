@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,9 +74,11 @@ fun MainScreen(
     onOpenAuth: (ProviderKind, String) -> Unit,
     requestedTab: Int? = null,
     onTabHandled: () -> Unit = {},
+    requestedCheckin: Int = 0,
     onOpenOnboarding: () -> Unit = {},
 ) {
     val repo = MastermindApp.repository
+    val manualCheckinResult by repo.manualCheckinResult.collectAsState()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -93,6 +96,20 @@ fun MainScreen(
         val tab = requestedTab ?: return@LaunchedEffect
         if (tab in 0..2) selectedTab = tab
         onTabHandled()
+    }
+
+    // 桌面「签到」快捷方式：切回看板并立即触发所有可签到账号的手动签到（结果经 StateFlow 回调 Snackbar）
+    LaunchedEffect(requestedCheckin) {
+        if (requestedCheckin <= 0) return@LaunchedEffect
+        selectedTab = 0
+        showMessage("正在对可签到的账号执行签到…")
+        repo.triggerManualCheckin()
+    }
+
+    LaunchedEffect(manualCheckinResult) {
+        val msg = manualCheckinResult ?: return@LaunchedEffect
+        repo.consumeManualCheckinResult()
+        showMessage(msg)
     }
 
     val labels = listOf("看板", "明细", "设置")

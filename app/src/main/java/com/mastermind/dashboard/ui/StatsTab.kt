@@ -153,14 +153,29 @@ fun StatsTab(showMessage: (String) -> Unit, bottomPadding: Dp = 0.dp) {
             } else {
                 item { StatsSummaryCard(snapshot) }
                 val kind = effectiveAccount?.kind
+                // 按日/按模型消费永远是货币金额：优先取 usage.monthCost 币种，避免 Kimi 纯套餐账号 primary 单位为 % 时误当货币前缀
+                val currencyUnit = snapshot.usage?.monthCost?.unit?.takeIf { it == "¥" || it == "$" }
+                    ?: snapshot.primary?.unit?.takeIf { it == "¥" || it == "$" }
+                    ?: "¥"
                 if (snapshot.ledger.isNotEmpty() || kind == ProviderKind.WORKBUDDY || kind == ProviderKind.TRAE) {
                     item { LedgerSection(snapshot, kind) }
                 }
                 if (snapshot.daily.isNotEmpty()) {
-                    item { DailySection(snapshot.daily, snapshot.primary?.unit ?: "¥") }
+                    item { DailySection(snapshot.daily, currencyUnit) }
                 }
                 if (snapshot.modelUsage.isNotEmpty()) {
-                    item { ModelUsageSection(snapshot, snapshot.primary?.unit ?: "¥") }
+                    item { ModelUsageSection(snapshot, currencyUnit) }
+                }
+                if (kind == ProviderKind.KIMI && snapshot.daily.isEmpty() && snapshot.modelUsage.isEmpty() && snapshot.usage != null) {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+                            Text(
+                                "近 30 天暂无已出账的消费记录（刚充值还未调用 API 时这里为空；官方账单在次日早 7:00（UTC+8）出账，产生消耗出账后会自动展示按日消费与模型用量）。",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
                 }
                 // 历史趋势放在积分包板块上方
                 item { HistorySection(history, snapshot) }
@@ -383,17 +398,17 @@ private fun ModelUsageSection(snapshot: QuotaSnapshot, unit: String) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(m.name, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                     Text(
-                        buildString {
+                        buildList {
                             m.cost.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }?.let {
                                 if (unit == "积分") {
-                                    append(it.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()).append(" 积分 · ")
+                                    add(it.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + " 积分")
                                 } else {
-                                    append(unit).append(it.setScale(4, RoundingMode.HALF_UP).toPlainString()).append(" · ")
+                                    add(unit + it.setScale(4, RoundingMode.HALF_UP).toPlainString())
                                 }
                             }
-                            m.tokens?.let { append(formatCount(BigDecimal(it), 0)).append(" Tokens") }
-                            m.calls?.let { append(" · ").append(it).append(" 次") }
-                        }.trimEnd(' ', '·').ifBlank { "-" },
+                            m.tokens?.let { add(formatCount(BigDecimal(it), 0) + " Tokens") }
+                            m.calls?.let { add("$it 次") }
+                        }.joinToString(" · ").ifBlank { "-" },
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -774,7 +789,12 @@ private fun HistorySection(history: List<QuotaSnapshot>, current: QuotaSnapshot)
                 points.takeLast(5).reversed().forEach { (ts, amount, unit) ->
                     Row {
                         Text(formatDateTime(ts), style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.weight(1f))
-                        Text("$unit${formatCount(amount, 4)}", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurface)
+                        val valText = when {
+                            unit == "¥" || unit == "$" -> "$unit${formatCount(amount, 4)}"
+                            unit == "%" -> "${formatCount(amount, 1)}%"
+                            else -> "${formatCount(amount, 2)} $unit"
+                        }
+                        Text(valText, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurface)
                     }
                 }
             }

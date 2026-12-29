@@ -28,6 +28,7 @@ sealed interface Route : NavKey {
 fun AppRoot(
     deepLinkAccountId: String? = null,
     requestedTab: Int? = null,
+    requestedCheckin: Int = 0,
     onDeepLinkHandled: () -> Unit = {},
     onTabHandled: () -> Unit = {},
 ) {
@@ -43,6 +44,13 @@ fun AppRoot(
         }
         backStack.add(Route.EditAccount(id, null))
         onDeepLinkHandled()
+    }
+    // 快捷方式 / 通知切 Tab 时若正停留在二级编辑页，先退回主页面，保证目标 Tab 可见
+    LaunchedEffect(requestedTab, requestedCheckin) {
+        if (requestedTab == null && requestedCheckin <= 0) return@LaunchedEffect
+        while (backStack.size > 1 && (backStack.lastOrNull() is Route.EditAccount || backStack.lastOrNull() is Route.AuthWebView)) {
+            backStack.removeAt(backStack.lastIndex)
+        }
     }
     NavDisplay(
         backStack = backStack,
@@ -68,6 +76,7 @@ fun AppRoot(
                 onOpenAuth = { kind, id -> backStack.add(Route.AuthWebView(kind.name, id)) },
                 requestedTab = requestedTab,
                 onTabHandled = onTabHandled,
+                requestedCheckin = requestedCheckin,
                 onOpenOnboarding = { backStack.add(Route.Onboarding) },
             )
         }

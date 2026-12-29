@@ -19,8 +19,8 @@ android {
         applicationId = "com.mastermind.dashboard"
         minSdk = 26
         targetSdk = 37
-        versionCode = 15
-        versionName = "1.10.1"
+        versionCode = 17
+        versionName = "1.10.2-beta"
     }
 
     buildFeatures {

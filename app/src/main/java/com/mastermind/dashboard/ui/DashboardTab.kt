@@ -226,7 +226,7 @@ private fun EmptyDashboardCard(onAddAccount: () -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("欢迎使用 Mastermind", style = MiuixTheme.textStyles.title2, color = MiuixTheme.colorScheme.onSurface)
             Text(
-                "一个页面汇总查看 DeepSeek、小米 MiMo、WorkBuddy、Trae、Qoder 以及各类中转站的余额、积分、用量与到期时间。所有凭据仅加密保存在本机。",
+                "一个页面汇总查看 DeepSeek、小米 MiMo、WorkBuddy、Trae、Qoder、Kimi 以及各类中转站的余额、积分、用量与到期时间。所有凭据仅加密保存在本机。",
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )

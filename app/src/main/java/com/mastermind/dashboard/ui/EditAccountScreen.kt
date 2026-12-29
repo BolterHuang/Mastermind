@@ -114,7 +114,9 @@ fun EditAccountScreen(
             creds = r.credentials
             message = r.message
             AuthFlow.clearResult()
-            if (r.credentials.webToken.isNotBlank() && existing != null) {
+            if (r.credentials.webToken.isNotBlank() && existing != null ||
+                (kind == ProviderKind.KIMI && r.credentials.accessToken.isNotBlank() && existing != null)
+            ) {
                 runCatching { repo.refreshAccount(workingId, force = true) }
             }
         }
@@ -299,7 +301,7 @@ fun EditAccountScreen(
                         Card(insideMargin = PaddingValues(vertical = 4.dp)) {
                             val officialKinds = listOf(
                                 ProviderKind.DEEPSEEK, ProviderKind.MIMO, ProviderKind.WORKBUDDY,
-                                ProviderKind.TRAE, ProviderKind.QODER,
+                                ProviderKind.TRAE, ProviderKind.QODER, ProviderKind.KIMI,
                             )
                             val platformItems = officialKinds.map { it.displayName } + "中转站"
                             val relayKindsList = listOf(ProviderKind.RELAY_SUB2API, ProviderKind.RELAY_NEWAPI, ProviderKind.RELAY_CUSTOM)
@@ -348,16 +350,23 @@ fun EditAccountScreen(
                             FormField("预警阈值（可选，低于时通知）", warnThreshold, numberLike = true) {
                                 warnThreshold = it.filter { ch -> ch.isDigit() || ch == '.' }
                             }
-                            if (kind == ProviderKind.QODER || kind == ProviderKind.TRAE) {
+                            if (kind == ProviderKind.QODER || kind == ProviderKind.TRAE || kind == ProviderKind.KIMI) {
                                 OverlayDropdownPreference(
                                     title = "区域",
-                                    summary = if (kind == ProviderKind.TRAE) "Trae 首版仅支持国内个人版（国际版预留）" else "决定官方 PAT 页面与 OpenAPI 域名",
+                                    summary = when (kind) {
+                                        ProviderKind.TRAE -> "Trae 首版仅支持国内个人版（国际版预留）"
+                                        ProviderKind.KIMI -> "须与 Key 所属站点一致（国内 platform.kimi.com / 海外 platform.kimi.ai 的 Key 不通用）"
+                                        else -> "决定官方 PAT 页面与 OpenAPI 域名"
+                                    },
                                     items = if (kind == ProviderKind.TRAE) listOf("国内版（首版支持）") else Region.entries.map { it.displayName },
                                     selectedIndex = if (kind == ProviderKind.TRAE) 0 else region.ordinal,
                                     insideMargin = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
                                 onSelectedIndexChange = { idx ->
                                         if (kind != ProviderKind.TRAE) {
                                             region = Region.entries.getOrElse(idx) { Region.CN }
+                                            if (kind == ProviderKind.KIMI) {
+                                                config = config.copy(webUrl = com.mastermind.dashboard.data.remote.provider.KimiAdapter.openPlatformWebUrl(region))
+                                            }
                                         }
                                     },
                                 )
@@ -511,6 +520,26 @@ fun EditAccountScreen(
                                     )
                                 }
                                 Hint("登录页可直接手机号登录后生成 PAT，也可点「阿里云登录」；拿到 PAT 后复制，回到登录页底部粘贴框（支持一键读剪贴板）点保存即自动返回。PAT 只在兑换时发送到 Qoder 官方 OpenAPI，自动缓存短期 JobToken 并在过期前 5 分钟续期。额度会合并读取 userQuota 与 addOnQuota（Free 套餐积分常在 addOnQuota），9999 哨兵到期时间显示为「长期有效 / 按订阅周期刷新」。")
+                            }
+                        }
+                    }
+
+                    ProviderKind.KIMI -> item {
+                        Card(insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    if (creds.accessToken.isBlank()) "未登录网页会话（登录后可查看按日消费与按模型用量明细）"
+                                    else "已获取网页用量令牌：${maskSecret(creds.accessToken)}" + (if (creds.refreshToken.isNotBlank()) " · 支持自动续期" else ""),
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = if (creds.accessToken.isBlank()) AppColors.Warn else AppColors.Good,
+                                )
+                                AuthButton(if (creds.accessToken.isBlank()) "登录 Kimi 开放平台获取用量明细" else "重新登录 Kimi 开放平台") { openAuth() }
+                                if (creds.accessToken.isNotBlank()) {
+                                    TextButton(text = "清除网页用量令牌", onClick = { creds = creds.copy(accessToken = "", refreshToken = "", userAgent = "") })
+                                }
+                                FormField("开放平台 API Key（可选，sk-… 查可用 / 现金 / 代金券余额）", creds.apiKey, secret = true) { creds = creds.copy(apiKey = it.trim()) }
+                                FormField("Kimi Code 套餐 Key（可选，查 5 小时 / 周 / 月编程额度）", creds.planApiKey, secret = true) { creds = creds.copy(planApiKey = it.trim()) }
+                                Hint("三类来源可组合使用：① 点「登录 Kimi 开放平台」手机号登录后点「完成登录」，即可在「明细」页看到和 DeepSeek / MiMo 一致的按日消费柱状图、按模型用量（Tokens/次数/金额）与合集消耗统计；② API Key 在 platform.kimi.com（海外 platform.kimi.ai）「API Keys」创建，查钱包余额；③ Kimi Code 套餐 Key 在 kimi.com/code/console 创建，查编程套餐窗口。账单官方 T+1 早 7 点出账，按日最新一天为昨天。国内/国际站完全独立，请先选对「区域」。")
                             }
                         }
                     }

@@ -86,7 +86,8 @@ object UsageCollector {
                     hasSpendData = true
                 }
             } else if (snapshot.daily.isNotEmpty()) {
-                val unit = snapshot.primary?.unit?.trim().takeUnless { it.isNullOrBlank() } ?: "¥"
+                val unit = snapshot.usage?.monthCost?.unit?.takeIf { it.isNotBlank() }
+                    ?: snapshot.primary?.unit?.trim().takeUnless { it.isNullOrBlank() } ?: "¥"
                 val sum = snapshot.daily
                     .mapNotNull { it.cost.toBigDecimalOrNull() }
                     .filter { it > BigDecimal.ZERO }
@@ -135,7 +136,8 @@ object UsageCollector {
                         lastAt = date.atStartOfDay(zone).toInstant().toEpochMilli()
                         lastLabel = if (isToday) "今天（按日统计）" else "${date.format(DateTimeFormatter.ofPattern("MM-dd"))}（按日统计）"
                         lastApprox = true
-                        val unit = snapshot.primary?.unit?.trim().takeUnless { it.isNullOrBlank() } ?: "¥"
+                        val unit = snapshot.usage?.monthCost?.unit?.takeIf { it.isNotBlank() }
+                            ?: snapshot.primary?.unit?.trim().takeUnless { it.isNullOrBlank() } ?: "¥"
                         val cost = latestDaily.cost.toBigDecimalOrNull()
                         if (cost != null && cost > BigDecimal.ZERO) {
                             lastAmount = formatAmountWithUnit(cost, unit)

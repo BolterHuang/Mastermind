@@ -262,6 +262,7 @@ object WidgetRenderer {
         ProviderKind.WORKBUDDY -> R.drawable.widget_badge_wb
         ProviderKind.TRAE -> R.drawable.widget_badge_trae
         ProviderKind.QODER -> R.drawable.widget_badge_qoder
+        ProviderKind.KIMI -> R.drawable.widget_badge_wb
         else -> R.drawable.widget_badge_relay
     }
 
@@ -270,6 +271,7 @@ object WidgetRenderer {
         ProviderKind.WORKBUDDY -> "W"
         ProviderKind.TRAE -> "T"
         ProviderKind.QODER -> "Q"
+        ProviderKind.KIMI -> "K"
         ProviderKind.RELAY_NEWAPI -> firstAsciiLetter(label) ?: "N"
         ProviderKind.RELAY_SUB2API -> firstAsciiLetter(label) ?: "S"
         else -> firstAsciiLetter(label) ?: "R"
